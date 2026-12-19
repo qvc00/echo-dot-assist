@@ -103,6 +103,9 @@ async def main():
         check(names.get("mic_level", {}).get("value") == -22 and names["noise_reduction"]["choices"][names["noise_reduction"]["value"]] == "medium",
               f"signed: the state, settings as stored ({len(names)} settings)")
         check(any(c["me"] for c in s.get("clients", [])), "this browser among the approved ones")
+        ws = names.get("wake_sensitivity", {})
+        check(ws.get("choices") == ["normal", "music", "alarm"] and ws.get("value") == 0 and ws.get("group") == "Wake word"
+              and not ws.get("export"), f"wake sensitivity: three choices, normal at first, in the wake word's group, not exported: {ws}")
         check("cpu" in s.get("diag", {}) and "soc_temp" in s.get("diag", {}), f"diagnostics on the page: {s.get('diag')}")
         check({n for n, x in names.items() if x["feature"]} >= {"arbitration", "sound_detection", "whisper_detection"},
               "features: arbitration, sound detection, whisper detection (Bluetooth, Wi-Fi motion: not on this PC)")
@@ -122,11 +125,15 @@ async def main():
               "adaptive colour enabled: preference saved; pending or failed Binder write still displays actual off")
         b.set(mic_level=-22)
         check(cfg().get("screen_adaptive_colour") == "on", "saving another setting preserves the requested colour while Binder trails")
+        check(b.set(wake_sensitivity="music").get("applied") == 1 and cfg().get("wake_sensitivity") == "music",
+              "wake sensitivity as while music plays: saved")
         args = proc.args
         proc.terminate(); proc.wait()
         proc = subprocess.Popen(args, env=env, stderr=open(log, "a")); wait_port(PORT, WEB)
         b = Browser(WEB)
         check(b.login_with_button(proc) and actual()["value"] == 0, "after restart: the toggle still shows confirmed device state")
+        check(next((x for x in b.state()["settings"] if x["name"] == "wake_sensitivity"), {}).get("value") == 1,
+              "after restart: wake sensitivity still as while music plays")
         b.set(mic_level=-22)
         check(cfg().get("screen_adaptive_colour") == "on", "after restart: explicit on preference retained despite off readback")
         with open(colour, "w") as f: f.write("1\n")
@@ -293,6 +300,7 @@ async def main():
         st, h, text = b.call("GET", "/api/export"); text = text.decode()
         keys = {l.split("=")[0] for l in text.splitlines() if "=" in l and not l.startswith("#")}
         check(st == 200 and "mic_level" in keys and "sound_detection" in keys and "mute" not in keys and "do_not_disturb" not in keys
+              and "wake_sensitivity" not in keys
               and "Echo Web" not in text.split("\n", 1)[1], f"export: settings and features, not this Echo's state or name ({len(keys)} lines)")
         b.set(mic_level=-20, noise_reduction="off")
         st, _, body = b.call("POST", "/api/set", text.encode())

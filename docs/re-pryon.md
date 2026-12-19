@@ -44,7 +44,8 @@ word is 1, rejects a null or empty name, reads the int64 at property+8, stores n
 stamps the batch with the decoder's own sample index (`ldrexd` at decoder+0x40), so no index is passed. Verified under qemu
 2026-09-22 with `pryon_test -p AlarmState=1`: return 0, the KWS log line switches from `active_threshold=0.751` to `0.452`.
 hassmic sets `AlarmState` while a timer rings, `AudioPlayerState` while a Sendspin stream runs, `audio_playback` for either or a
-reply being spoken. It no longer ends the session (step 7) at a run's end (2026-11-23, issue #218): that dropped a wake
+reply being spoken. The setting `wake_sensitivity` (`main.c` `core_wake_sensitivity`) holds `AudioPlayerState` ("music") or
+`AlarmState` ("alarm") at 1 all the time, and `audio_playback` with it. It no longer ends the session (step 7) at a run's end (2026-11-23, issue #218): that dropped a wake
 word begun while the reply still played.
 
 ## Result struct

@@ -2,6 +2,14 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-19 — Wake word sensitivity
+
+- **Wake word sensitivity** (issue #254), under "Wake word" on the settings page: *Normal*, *As while music plays*
+  or *As while an alarm rings*. Amazon's engine already takes the wake word at a lower score while the Echo plays
+  music or an alarm rings; this holds that on in a quiet room too ("Alexa": 0.923, 0.864, 0.834). For an Echo that
+  only nearly hears you while another one close by answers. The more sensitive, the more often it wakes for nothing.
+  It stays with this one Echo: an export does not carry it. Amazon's engine only.
+
 ## 2026-12-08 — Three small fixes found by the tests
 
 - **Deleting microWakeWord models one after the other no longer switches the wake word engine back to Amazon's**

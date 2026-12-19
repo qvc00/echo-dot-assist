@@ -205,6 +205,13 @@ settings page, or "Copy models" from another Echo. `scripts/artifacts.sh` from t
 shows with its language and region ("Computer (de-DE)", "Computer (en-US)"). Only the word picked wakes the Echo:
 Amazon's English (US) "Computer", "Amazon" and "Ziggy" are one model that also knows the others and "Hey Disney".
 
+**Wake word sensitivity** (settings page, "Wake word"): how readily Amazon's engine takes the word. The engine itself
+takes it at a lower score while the Echo plays music or an alarm rings, because then you speak over it; *As while
+music plays* and *As while an alarm rings* hold that on all the time, in a quiet room too. For "Alexa" the score
+needed is 0.923 (*Normal*), 0.864 and 0.834. It helps an Echo that only nearly hears you (`near miss` in the log)
+while another Echo close by answers; the more sensitive, the more often it wakes for nothing. It is this Echo's
+alone: an export, and so "make like this Echo", leaves it out.
+
 ### microWakeWord
 
 **The microWakeWord built into hassmic is deprecated.** The [microWakeWord plugin](#plugins) is the same engine in a
