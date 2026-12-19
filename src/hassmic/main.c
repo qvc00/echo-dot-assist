@@ -516,17 +516,28 @@ void core_set_state(enum state s)
 static long long mono_ms(void);
 
 /* Amazon's keyword models accept the wake word at a lower score while the device itself makes noise (kw.cfg.json:
- * "AlarmState" 1 cuts the ECHO threshold from 0.75 to 0.45, "AudioPlayerState" / "audio_playback" 1 to 0.70), because
- * that is when the user shouts over it and a false accept costs little. */
+ * "AlarmState" 1 cuts the ECHO threshold from 0.75 to 0.45, "AudioPlayerState" / "audio_playback" 1 to 0.70; ALEXA's
+ * 0.923 to 0.834 and 0.864), because that is when the user shouts over it and a false accept costs little.  The
+ * setting wake_sensitivity holds one of the two hints on for good (core_wake_sensitivity): the same lower threshold
+ * in a quiet room too, for an Echo that only nearly hears the word (a near miss) where another one is close. */
 static atomic_llong own_sound_ms;                   /* last time something of ours started or stopped playing */
+static atomic_int wake_sens;                        /* WAKE_SENS_*: the hint held on whatever plays */
 
-static void playback_hint(void)
+static void send_hints(void)
 {
-    int alarm = atomic_load(&alarm_on), music = atomic_load(&music_on) != 0, tts = atomic_load(&tts_on);
-    atomic_store(&own_sound_ms, mono_ms());
+    int sens = atomic_load(&wake_sens);
+    int alarm = atomic_load(&alarm_on) || sens == WAKE_SENS_ALARM, music = atomic_load(&music_on) != 0 || sens == WAKE_SENS_MUSIC;
+    int tts = atomic_load(&tts_on);
     wake_property("AlarmState", alarm);
     wake_property("AudioPlayerState", music);
     wake_property("audio_playback", alarm || music || tts);
+}
+
+/* our own sound started or stopped: on_sound takes nothing heard just after it for a sound of the room */
+static void playback_hint(void)
+{
+    atomic_store(&own_sound_ms, mono_ms());
+    send_hints();
 }
 
 /* ---------------------------------------------------------------- wake word models
@@ -1251,6 +1262,12 @@ void core_run_over(void)
 }
 
 int core_wake_sound(int set) { if (set >= 0) use_earcon = set > WAKE_SOUND_AUTO ? WAKE_SOUND_AUTO : set; return use_earcon; }
+/* only the hints: no own_sound_ms stamp, which would have on_sound take nothing for a while (nothing of ours played) */
+int core_wake_sensitivity(int set)
+{
+    if (set >= 0) { atomic_store(&wake_sens, set > WAKE_SENS_ALARM ? WAKE_SENS_ALARM : set); send_hints(); }
+    return atomic_load(&wake_sens);
+}
 int core_sound_on(int s, int set)
 {
     if (set >= 0) sounds_off = set ? sounds_off & ~(1u << s) : sounds_off | 1u << s;

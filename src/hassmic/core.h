@@ -129,6 +129,10 @@ int core_no_speech(void);               /* 1: it ended the run, as core_error */
 int  core_soft_mute(int set);                    /* set: 0/1, or -1 to only read */
 int  core_muted(void);                           /* effective */
 int  core_wake_sound(int set);                   /* 0 off, 1 on, 2 after a pause only (wakeauto.h), -1 reads: the wake sound only, one's own or Alexa's stays chosen */
+/* wake_sensitivity: the engine's threshold as while music plays (AudioPlayerState) or an alarm rings (AlarmState),
+ * held on in a quiet room as well; Amazon's engine only.  -1 reads */
+enum { WAKE_SENS_NORMAL, WAKE_SENS_MUSIC, WAKE_SENS_ALARM };
+int  core_wake_sensitivity(int set);
 int  core_sound_on(int s, int set);              /* sounds.h's sound has its switch on: set 0/1, or -1 to only read */
 int  core_wake_in_request(int set);              /* the request's audio from the wake word on, not after it; -1 reads */
 int  core_end_of_request(int set);               /* the end of a request heard on the Echo (micend.h: MICEND_*), -1 reads */
