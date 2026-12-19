@@ -42,7 +42,9 @@ static void push_props(int slot)
  * none after. */
 static void on_log(int level, const char *tag, const char *msg)
 {
-    if (level > 3 || (msg && (strstr(msg, "itmask frame indices (currentFrameIdx < wwEndFrameIdx)")
+    /* the engine's score of each wake word and near miss (classifier_score, active_threshold, detection_type): one
+     * line a detection, not a frame, and the only place the score of a near miss shows */
+    if ((level > 3 && !(msg && strstr(msg, "classifier_score"))) || (msg && (strstr(msg, "itmask frame indices (currentFrameIdx < wwEndFrameIdx)")
                               || strstr(msg, "WindowAverageTracker request for average is before existing history")))) return;
     fprintf(stderr, "pryon %s: %s\n", tag ? tag : "", msg ? msg : "");
 }
