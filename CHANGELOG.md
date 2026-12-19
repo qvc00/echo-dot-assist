@@ -2,6 +2,12 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-19 — The engine's score of each wake word in the log
+
+- **The log has Amazon's engine's score of every wake word and near miss**: one line each, with the score
+  (`classifier_score`), the threshold it had to reach (`active_threshold`) and whether it was taken. A near miss
+  had no score in the log before, so how close it came could not be told.
+
 ## 2026-12-19 — Wake word sensitivity
 
 - **Wake word sensitivity** (issue #254), under "Wake word" on the settings page: *Normal*, *As while music plays*
