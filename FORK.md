@@ -21,6 +21,10 @@ fixes and this file, nothing else. When upstream takes a fix, its version wins a
 
 - `release` is upstream's latest stable tag (never a beta), merged, plus the fixes above. A push to `release` makes
   `build.yml` build, sign (environment `release`) and publish `v<commit time>`.
-- New stable upstream releases are merged into `release` as they come; a merge that conflicts is resolved by hand,
-  the fixes laid on anew.
+- New stable upstream releases come in by themselves: `sync.yml` on the default branch `fork-sync` checks upstream's
+  latest stable release daily and merges it into `release`. A clean merge is pushed and published as above (nothing
+  is published unless every build and test passes). A merge that conflicts opens an issue and is resolved by hand: a
+  branch from `release`, upstream's changes win and the fixes go on anew, CI through a pull request to `release`,
+  then the branch is pushed to `release`. A clean merge whose build fails is put right the same way.
+- When upstream takes a fix, the merge may well be clean: its row above then goes by hand.
 - `main` of this fork is not used: a push there would publish a beta.
