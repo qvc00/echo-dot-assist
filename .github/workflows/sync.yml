@@ -1,0 +1,160 @@
+# Keeps this fork's branch release on upstream's latest stable release (see FORK.md on release).  Daily, and by hand.
+#   nothing new  upstream's latest stable tag is in release already: nothing to do
+#   clean merge  the merge is pushed to release with FORK_SYNC_TOKEN, which makes build.yml publish a release of this
+#                fork (a push with GITHUB_TOKEN would not start build.yml)
+#   conflict     nothing is pushed; an issue assigned to the repository's owner (opened by github-actions[bot], so the
+#                owner gets a mail; one from the owner's own token would not), and the run fails.  Resolve it by hand
+#                as the issue says.  No second issue while one of github-actions[bot] with the same title is open.
+# Only stable releases (releases/latest skips prereleases): upstream's betas never reach release.  Upstream's tags are
+# fetched to refs/upstream-tags/, apart from this fork's own (the v<time> of its releases, and upstream's as they were).
+# Secret FORK_SYNC_TOKEN: a fine-grained token for this repository only, Contents and Workflows read and write (a merge
+# of upstream may change .github/workflows, which needs Workflows).
+# By hand (gh workflow run sync.yml -R <repo> -f …): ref = an upstream tag, branch or commit instead of the latest
+# stable release; dry_run = merge, but push nothing (the default by hand: -f dry_run=false pushes as the schedule does;
+# a conflict opens its issue either way); heartbeat = commit one now.
+# GitHub turns the schedule of a public fork off after 60 days without activity in the repository, so every run
+# enables sync.yml again through the API, and when the last commit on fork-sync is 30 days old, a commit to
+# heartbeat.txt, time and run (pushed with GITHUB_TOKEN; fork-sync builds nothing).
+# A schedule only runs from the default branch, so fork-sync is the default branch; it holds nothing but this.
+# Every action is pinned by its commit (the tag it was in a comment beside it), as in build.yml.
+name: sync
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Upstream tag, branch or commit to merge (empty = the latest stable release)
+        type: string
+        default: ""
+      dry_run:
+        description: Merge, but push nothing (false = push to release, as the schedule does)
+        type: boolean
+        default: true
+      heartbeat:
+        description: Commit a heartbeat to fork-sync now
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency: sync
+
+env:
+  UPSTREAM: Gamer92000/echo-dot-assist
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read          # the push to release goes with FORK_SYNC_TOKEN
+      issues: write
+    steps:
+      - name: Token
+        env:
+          TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+              echo "::error::secret FORK_SYNC_TOKEN is missing: a fine-grained token for $GITHUB_REPOSITORY only, Contents and Workflows read and write (gh secret set FORK_SYNC_TOKEN -R $GITHUB_REPOSITORY)"
+              exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          ref: release
+          token: ${{ secrets.FORK_SYNC_TOKEN }}
+          fetch-depth: 0
+      - name: Merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          say() { echo "$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git remote add upstream "https://github.com/$UPSTREAM.git"
+          git fetch --quiet --no-tags upstream '+refs/heads/*:refs/remotes/upstream/*' '+refs/tags/*:refs/upstream-tags/*'
+
+          ref=$REF
+          [ -n "$ref" ] || ref=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)
+          case "$ref" in ''|-*) echo "::error::odd ref '$ref'"; exit 1;; esac
+          if git rev-parse -q --verify "refs/upstream-tags/$ref^{commit}" > /dev/null; then target=refs/upstream-tags/$ref
+          elif git rev-parse -q --verify "refs/remotes/upstream/$ref^{commit}" > /dev/null; then target=refs/remotes/upstream/$ref
+          elif [[ $ref =~ ^[0-9a-f]{7,40}$ ]] && git rev-parse -q --verify "$ref^{commit}" > /dev/null &&
+               [ -n "$(git for-each-ref --count=1 --contains "$ref" refs/remotes/upstream refs/upstream-tags)" ]; then target=$ref
+          else echo "::error::$ref is not in $UPSTREAM"; exit 1
+          fi
+          sha=$(git rev-parse "$target^{commit}")
+
+          if git merge-base --is-ancestor "$sha" HEAD; then
+              say "Nothing new: $ref (${sha:0:8}) is in release already."
+              exit 0
+          fi
+
+          if git merge --no-ff --no-edit -m "Merge upstream $ref into release" "$sha"; then
+              if [ "$DRY_RUN" = true ]; then
+                  say "Dry run: $ref (${sha:0:8}) merges into release cleanly; nothing pushed."
+                  exit 0
+              fi
+              git push origin HEAD:release
+              say "Merged $ref (${sha:0:8}) into release and pushed $(git rev-parse --short=8 HEAD): build.yml publishes the release."
+              exit 0
+          fi
+
+          files=$(git -c core.quotePath=false diff --name-only --diff-filter=U)
+          if [ -z "$files" ]; then echo "::error::merging $ref failed without a conflict"; exit 1; fi
+          git merge --abort
+          title="Sync: conflict merging $ref into release"
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          open=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --limit 200 --json number,title,author |
+                 jq -r --arg t "$title" '[.[] | select(.title == $t and .author.login == "app/github-actions")][0].number // empty')
+          if [ -n "$open" ]; then
+              say "Conflict merging $ref: issue #$open is open already; no new one."
+          else
+              dry=
+              [ "$DRY_RUN" != true ] || dry=$'\n\n(Dry run: nothing would have been pushed anyway.)'
+              body="Merging upstream \`$ref\` (${sha:0:8}) into \`release\` conflicts in:
+
+          $(printf '%s\n' "$files" | sed 's/.*/- `&`/')
+
+          Run: $run
+
+          Resolve it by hand: a branch from \`release\`, \`git merge --no-ff $ref\`; upstream's changes win and the fixes go on anew (a fix upstream has taken goes, and its row in FORK.md with it). CI: a pull request of that branch to \`release\` (build.yml builds and tests it, publishes nothing). Then push the branch to \`release\` and close this issue.$dry"
+              url=$(gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "$body" --assignee "$GITHUB_REPOSITORY_OWNER")
+              say "Conflict merging $ref: $url"
+          fi
+          echo "::error::merging $ref into release conflicts in: ${files//$'\n'/, }"
+          exit 1
+
+  heartbeat:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write         # the commit to fork-sync
+      actions: write          # enabling sync.yml
+    steps:
+      - name: Keep sync.yml enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/sync.yml/enable"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          ref: fork-sync
+      - name: Heartbeat
+        env:
+          FORCE: ${{ inputs.heartbeat }}
+        run: |
+          set -euo pipefail
+          days=$(( ($(date +%s) - $(git log -1 --format=%ct)) / 86400 ))
+          if [ "$FORCE" != true ] && [ "$days" -lt 30 ]; then
+              echo "Last commit on fork-sync $days days ago: no heartbeat yet."
+              exit 0
+          fi
+          echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) run $GITHUB_RUN_ID" > heartbeat.txt
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add heartbeat.txt
+          git commit -q -m "Heartbeat: keep the schedule of sync.yml alive"
+          git push origin HEAD:fork-sync
+          echo "Heartbeat committed (last commit was $days days old)." | tee -a "$GITHUB_STEP_SUMMARY"
