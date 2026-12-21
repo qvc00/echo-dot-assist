@@ -92,6 +92,28 @@ async def main(e):
     check(stopped == [] and os.path.getsize(play) - before == 48000,
           f"and that run's reply plays: {os.path.getsize(play) - before} bytes (stops {stopped})")
 
+    # A streamed reply cut by the wake word while Home Assistant's run still goes on (its LLM still talking): the new
+    # run's request cancels that run's task, whose RUN_END goes out before the new run's RUN_START (Home Assistant
+    # 2026.11: assist_satellite's _cancel_running_pipeline, assist_pipeline/run.py's finally).  It must not end the new run
+    before = os.path.getsize(play); started.clear()
+    proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, {"url": f"http://127.0.0.1:{HTTP_PORT}/story.wav?s=3"})
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "tell me a story"})
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_INTENT_PROGRESS, {"tts_start_streaming": "1"})
+    await until(lambda: os.path.getsize(play) > before); stopped.clear(); started.clear()
+    proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)   # barge-in: the reply cut, a new run
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)          # the cut run's, as it is cancelled
+    await sync(c); await asyncio.sleep(0.5)
+    check(stopped == [], f"a streamed reply cut while Home Assistant's run goes on: its late RUN_END does not end the new run (stops {stopped})")
+    before = os.path.getsize(play)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "turn on the light"})
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP_PORT}/reply.wav"})
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await until(lambda: os.path.getsize(play) - before >= 48000)
+    check(stopped == [] and os.path.getsize(play) - before == 48000,
+          f"and the new run's reply plays: {os.path.getsize(play) - before} bytes (stops {stopped})")
+
     # The buttons in Home Assistant (issue #26): the event entity "Button", beside what each key does on the Echo.  A
     # press is told when let go within 1 s, a hold once at 1 s while still down; both volume keys down are a pair
     # (arbitration), no presses; a press that lets a browser in is not told

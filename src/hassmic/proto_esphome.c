@@ -195,6 +195,7 @@ static int va_fd = -1;                  /* lock held: voice assistant subscriber
 static __thread int reply_fd = -1;      /* the client whose request this thread is handling */
 static int cancelled;                   /* lock held: the user cancelled the run; its events are dropped.  2: a new run
                                          * was asked for, whose RUN_START ends that (TCP keeps the order) */
+static int run_open;                    /* lock held: Home Assistant's last run sent RUN_START, and no RUN_END yet */
 static int tts_expected;                /* lock held: the reply is being fetched or played; RUN_END must not end the pipeline */
 static int error_ended;                 /* lock held: an ERROR outside a reply finished the run, and with -w remote (or a
                                          * follow-up) the next is open already: its RUN_END is not that one's to end.  Until
@@ -1702,7 +1703,12 @@ static void announce_done(void) { bt_asked_ms = 0; bt_free_ms = now_ms() + 1000;
 static void start(void)
 {
     PB(b, 96);
-    tts_expected = 0; tts_url[0] = 0; if (cancelled) cancelled = 2;
+    /* A run still open in Home Assistant (a reply cut by the wake word or the button while its LLM still talks, a
+     * follow-up asked for before its RUN_END): the new request cancels it there (assist_satellite's
+     * _cancel_running_pipeline), and its RUN_END comes before the new run's RUN_START.  Dropped as a cancelled run's:
+     * taken for the new run's, it ended that one as it listened (stop sent, the ring on, then nothing) */
+    tts_expected = 0; tts_url[0] = 0; if (cancelled || run_open) cancelled = 2;
+    run_open = 0;
     pb_uint(&b, 1, 1);                                  /* start */
     stt_run = core_local_wake || core_follow_up();
     pb_uint(&b, 3, stt_run ? 1 : 3);                    /* flags: USE_VAD, plus USE_WAKE_WORD when detection is remote (not for a follow-up) */
@@ -1799,6 +1805,7 @@ static void on_event(const unsigned char *p, const unsigned char *end)
      * start is the new run's (one refused before it starts has no RUN_START) */
     if (cancelled == 1 || (cancelled == 2 && type != EV_RUN_START && type != EV_ERROR)) return;
     if (type == EV_RUN_START || type == EV_ERROR) cancelled = 0;
+    if (type == EV_RUN_START || type == EV_RUN_END) run_open = type == EV_RUN_START;
     if (type == EV_RUN_START) error_ended = 0;
     /* "Last heard" and "Last reply": a new request clears both, so the same request said twice is a change Home Assistant
      * records (it drops a state equal to the last).  With the wake word at Home Assistant a run is open long before anyone
