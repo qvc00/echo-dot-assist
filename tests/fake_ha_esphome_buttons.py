@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Home Assistant's side of the ESPHome native API against build/hassmic-host (tests/esphome_common.py), part four:
-runs cancelled by the action button or the wake word while Home Assistant thinks or still streams the reply, the
-keys as Home Assistant's "Button" event entity, turns in which nothing is said, the "Wake word" event entity and the
+runs cancelled by the action button or the wake word while Home Assistant thinks or still streams the reply, and by
+the timeout (HASSMIC_PIPELINE_TIMEOUT=3 here, 30 s on the Echo), the keys as Home Assistant's "Button" event entity, turns in which nothing is said, the "Wake word" event entity and the
 "Last heard" / "Last reply" text sensors."""
 import asyncio, os, signal, tempfile
 from aioesphomeapi import APIClient, EventInfo, MediaPlayerEntityState, TextSensorInfo, TextSensorState, VoiceAssistantEventType as Ev
@@ -70,6 +70,27 @@ async def main(e):
     check(True, "and the wake word works after it")
     c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_ERROR, {"code": "x", "message": "end of test pipeline"})
     await sync(c)
+
+    # The timeout while Home Assistant thinks: Home Assistant is told to stop, as by the button, and what it still sends
+    # for that run plays nothing.  Before, the Echo gave up alone: Home Assistant's run went on, and its RUN_END, come
+    # after the next wake word and before that run's RUN_START, ended the next run (the ring on, then nothing)
+    before = os.path.getsize(play); started.clear(); await thinking()
+    await until(lambda: stopped, 6)
+    late_reply(); await asyncio.sleep(1.0)
+    check(stopped == [True] and not started.is_set() and os.path.getsize(play) == before and "pipeline timeout" in e.log(),
+          f"timeout while thinking: run aborted in Home Assistant, its late reply not played (stops {stopped}, {os.path.getsize(play) - before} bytes played)")
+    stopped.clear(); started.clear(); proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(started.wait(), 5)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)          # the timed-out run's, later still
+    await sync(c); await asyncio.sleep(0.3)
+    check(stopped == [], f"after the timeout: a late RUN_END before the next run's RUN_START does not end that run (stops {stopped})")
+    before = os.path.getsize(play)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "turn on the light"})
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_TTS_END, {"url": f"http://127.0.0.1:{HTTP_PORT}/reply.wav"})
+    c.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None)
+    await until(lambda: os.path.getsize(play) - before >= 48000)
+    check(stopped == [] and os.path.getsize(play) - before == 48000,
+          f"and that run's reply plays: {os.path.getsize(play) - before} bytes (stops {stopped})")
 
     # The buttons in Home Assistant (issue #26): the event entity "Button", beside what each key does on the Echo.  A
     # press is told when let go within 1 s, a hold once at 1 s while still down; both volume keys down are a pair
@@ -224,4 +245,5 @@ async def main(e):
     check(started.is_set() and errs() == n0, f"Home Assistant back: the wake word starts a run, no error ring ({errs() - n0})")
 
 
-run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT), {"HASSMIC_FAKE_LED": os.path.join(tempfile.mkdtemp(), "ledctrl.log")}, log=True)
+run(main, (PORT, HTTP_PORT, WEB, HTTPS_PORT, SELF_PORT), {"HASSMIC_FAKE_LED": os.path.join(tempfile.mkdtemp(), "ledctrl.log"),
+                                                    "HASSMIC_PIPELINE_TIMEOUT": "3"}, log=True)

@@ -96,6 +96,7 @@
 #include "radio.h"
 
 #define PIPELINE_TIMEOUT 30         /* seconds in LISTENING or THINKING before giving up */
+static int pipeline_timeout = PIPELINE_TIMEOUT;   /* HASSMIC_PIPELINE_TIMEOUT=<s> for tests */
 #define TTS_RATE         22050      /* assumed when audio-start carries no rate */
 
 static const char *const state_names[] = { "idle", "listening", "thinking", "speaking" };
@@ -4577,6 +4578,7 @@ static void *capture_thread(void *arg)
     uint64_t whisper_at = 0, whisper_kw = 0;    /* whisper_from and the wake word's end, read with the lock below */
     unsigned whisper_at_gen = 0;                /* the run they belong to (whisper_gen then) */
     (void)arg;
+    { const char *e = getenv("HASSMIC_PIPELINE_TIMEOUT"); if (e && atoi(e) > 0) pipeline_timeout = atoi(e); }
     long long got_ms = 0, held_said = 0;    /* when the last block came; when a hold was last said */
     while (!atomic_load(&quit)) {
         /* The mixer drops what its queue for micAsr cannot hold and says nothing (issue #261: 80-192 ms after a wake
@@ -4732,10 +4734,14 @@ static void *capture_thread(void *arg)
         }
 
         pthread_mutex_lock(&core_lock);
-        if ((state == LISTENING || state == THINKING) && time(NULL) - state_since > PIPELINE_TIMEOUT) {
+        if ((state == LISTENING || state == THINKING) && time(NULL) - state_since > pipeline_timeout) {
+            /* Home Assistant is told, as by the button.  A run given up on here only went on there: its late RUN_END
+             * came before the next run's RUN_START and ended that one (the wake word heard, the ring on, then nothing).
+             * The first reason wins: plugins still see TIMEOUT, not quiet_cancel's CANCELLED.  Without proto->cancel
+             * (Wyoming) as before */
             fprintf(stderr, "pipeline timeout\n");
             req_ending(PLUGIN_REQEND_TIMEOUT);
-            core_pipeline_finish();
+            if (connected && proto->cancel) quiet_cancel(); else core_pipeline_finish();
         }
         pthread_mutex_unlock(&core_lock);
     }
