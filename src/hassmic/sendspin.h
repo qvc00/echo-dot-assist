@@ -14,6 +14,7 @@ void sendspin_pause(void);                              /* another source starte
 void sendspin_volume_changed(int percent);              /* volume changed locally: tell the server */
 void sendspin_mdns(int port, char *out, size_t outsz);  /* <service> element for the avahi service file */
 int  sendspin_unpaired(int set);                        /* unpaired servers may play: -1 asks, 0/1 sets (kept in the state) */
+int  sendspin_voice_stop(int set);                     /* voice stop pauses Sendspin: -1 asks, 0/1 sets */
 int  sendspin_linked(void);                             /* a server holds the player now */
 int  sendspin_expected(void);                           /* a server held the player role here: it ought to come back */
 int  sendspin_control(const char *cmd, long long arg);  /* a controller command (play, pause, next, previous, stop,
