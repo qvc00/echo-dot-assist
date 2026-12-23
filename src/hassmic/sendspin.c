@@ -428,6 +428,7 @@ static pthread_mutex_t rec_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct record records[MAX_RECORDS]; static int n_records;
 static uint8_t sentinel_psk[32], pairing_psk[32];
 static atomic_int unpaired_ok;         /* unpaired access (Sentinel PSK) allowed; state file sendspin.unpaired, default off */
+static atomic_int voice_stop = 1;      /* voice "stop" pauses the group; setting sendspin_voice_stop, default on */
 static char last_playback_server[48];
 static atomic_int server_known;        /* a server held the player role here (this run, or played here before) */
 
@@ -1312,6 +1313,7 @@ int sendspin_skip(int dir)
 /* "<wake word>, stop": pause as the button does, and the button resumes it */
 int sendspin_stop(void)
 {
+    if (!atomic_load(&voice_stop)) return 0;
     pthread_mutex_lock(&adm_lock);
     int sent = send_pause(admitted);
     if (sent) paused_by_button_at = raw_us();
@@ -1413,6 +1415,12 @@ int sendspin_unpaired(int set)
         if (gone) screen_music_gone();
     }
     return set != 0;
+}
+
+int sendspin_voice_stop(int set)
+{
+    if (set >= 0) atomic_store(&voice_stop, set != 0);
+    return atomic_load(&voice_stop);
 }
 
 /* the action button's two rounds (core.h): Sendspin's press pauses what plays and resumes what it paused in the

@@ -453,6 +453,137 @@ async def stop_music(env, state, quiet=False):
         await cli.disconnect(); proc.terminate(); await server.close()
 
 
+async def stop_music_voice_stop_off(env, state):
+    """sendspin_voice_stop (on by default): panel, export, state/config and restart; off lets Home Assistant answer
+    "<wake word>, stop" and a bare "Stop." while Sendspin plays: no pause to Music Assistant, no run cancelled, while
+    the action button, a local timer and the rest stay as before"""
+    open(os.path.join(state, "sendspin.unpaired"), "w").write("1")
+    proc, log = await asyncio.to_thread(player, state, 16945, 16946, env, web=16948)
+    try:
+        page = Browser(16948)
+        check(await asyncio.to_thread(page.login_with_button, proc), "voice stop: settings page logged in")
+        sv = lambda: next((x for x in (page.state() or {}).get("settings", []) if x["name"] == "sendspin_voice_stop"), None)
+        s = await asyncio.to_thread(sv)
+        check(s is not None and s.get("group") == "Music" and s.get("value") == 1 and s.get("export") is True,
+              f"voice stop: on by default, in Music, exported: {s}")
+        st, _, ex = await asyncio.to_thread(page.call, "GET", "/api/export")
+        check(st == 200 and "sendspin_voice_stop=on\n" in ex.decode(), "voice stop: exported on by default")
+        r = await asyncio.to_thread(page.set, sendspin_voice_stop="off")
+        path = os.path.join(state, "config")
+        cfg = open(path).read() if os.path.exists(path) else ""
+        check(r.get("applied") == 1 and "sendspin_voice_stop=off" in cfg, f"voice stop: switched off, saved in state/config ({r})")
+        s = await asyncio.to_thread(sv)
+        check(s is not None and s.get("value") == 0, f"voice stop: the page reads off: {s}")
+        sk = page.sk
+    finally:
+        proc.terminate(); await asyncio.to_thread(proc.wait, 5)
+    proc, log = await asyncio.to_thread(player, state, 16945, 16946, env, web=16948, logname="log.restart")
+    feeder = server = cli = None
+    try:
+        page = Browser(16948, sk)                # the same browser, after the restart: approved already
+        check(await asyncio.to_thread(page.login_with_button, proc), "voice stop: settings page logged in after restart")
+        sv = lambda: next((x for x in (page.state() or {}).get("settings", []) if x["name"] == "sendspin_voice_stop"), None)
+        s = await asyncio.to_thread(sv)
+        check(s is not None and s.get("value") == 0, f"voice stop: off kept across a restart: {s}")
+        loop = asyncio.get_running_loop()
+        cli = APIClient("127.0.0.1", 16946, None)
+        await cli.connect(login=True); await cli.list_entities_services()
+        va = assistant(cli); await sync(cli)
+        server = server_of(loop, Identity.generate(), "fake-ma", InMemoryServerPairingStore())
+        added = asyncio.Queue()
+        server.add_event_listener(lambda _srv, ev: isinstance(ev, ClientAddedEvent) and added.put_nowait(ev.client_id))
+        await server.start_server(port=16947, discover_clients=False)
+        server.connect_to_client("ws://127.0.0.1:16945/sendspin", retry_initial_connection=True, retry_indefinitely=True)
+        cid = await asyncio.wait_for(added.get(), 15)
+        client = server.get_client(cid)
+        await server.trust_unpaired(cid)
+        await until(lambda: client.role("player@v1") is not None and client.role("controller@v1") is not None)
+        ctl = []
+        client.group.add_event_listener(lambda g, e: ctl.append(type(e).__name__))
+        client.group.group_role("controller").set_supported_commands([MediaCommand.PLAY, MediaCommand.PAUSE])
+        fmt = AudioFormat(sample_rate=48000, bit_depth=16, channels=2)
+
+        async def play():
+            stream = client.group.start_stream(); phase = 0
+            while True:
+                k = np.arange(phase, phase + 4800); phase += 4800
+                stream.prepare_audio(np.repeat((8000 * np.sin(2 * np.pi * 440 * k / 48000)).astype("<i2"), 2).tobytes(), fmt)
+                await stream.commit_audio(); await stream.sleep_to_limit_buffer(500_000)
+
+        async def start_music():
+            nonlocal feeder
+            n = log().count("sendspin: stream start"); feeder = asyncio.create_task(play())
+            await until(lambda: log().count("sendspin: stream start") > n)
+
+        async def pause_music():
+            nonlocal feeder
+            if feeder:
+                feeder.cancel(); feeder = None
+                n = log().count("sendspin: stream end")
+                await client.group.stop(); await until(lambda: log().count("sendspin: stream end") > n)
+
+        def no_voice_pause():
+            return ("said stop: music paused" not in log() and "stop: music paused" not in log()
+                    and "sendspin: paused, told to stop" not in log())
+
+        await start_music()
+        ends = log().count("sendspin: stream end")
+
+        # "<wake word>, stop": no pause to Music Assistant, and the "Stop." transcript is left to Home Assistant
+        n = len(ctl); va.started.clear(); va.stopped.clear()
+        proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(va.started.wait(), 5)
+        proc.send_signal(signal.SIGHUP); await asyncio.sleep(0.5)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Stop."})
+        await sync(cli); await asyncio.sleep(0.5)
+        check("ControllerPauseEvent" not in ctl[n:] and not va.stopped and no_voice_pause()
+              and log().count("sendspin: stream end") == ends,
+              f'voice stop off: "<wake word>, stop" sends no pause, the run goes on to Home Assistant: {ctl[n:]}, stops {va.stopped}')
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli)
+
+        # a bare "Stop." transcript (no keyword heard): no pause and no cancelled run
+        n = len(ctl); va.started.clear(); va.stopped.clear()
+        proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(va.started.wait(), 5)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Stop."})
+        await sync(cli); await asyncio.sleep(0.5)
+        check("ControllerPauseEvent" not in ctl[n:] and not va.stopped and no_voice_pause()
+              and log().count("sendspin: stream end") == ends,
+              f'voice stop off: bare "Stop." sends no pause and is left to Home Assistant: {ctl[n:]}, stops {va.stopped}')
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_END, None); await sync(cli)
+
+        # the action button still pauses and resumes the group
+        n = len(ctl); proc.send_signal(signal.SIGUSR2)
+        await until(lambda: "ControllerPauseEvent" in ctl[n:])
+        check("ControllerPauseEvent" in ctl[n:], f"voice stop off: the action button still pauses the music: {ctl[n:]}")
+        await pause_music()
+        n = len(ctl); proc.send_signal(signal.SIGUSR2)
+        await until(lambda: "ControllerPlayEvent" in ctl[n:])
+        check("ControllerPlayEvent" in ctl[n:], f"voice stop off: the action button resumes what it paused: {ctl[n:]}")
+
+        # a ringing local timer is still stopped by voice, and the music plays on (no pause to Music Assistant)
+        await start_music()
+        cli.send_voice_assistant_timer_event(Tm.VOICE_ASSISTANT_TIMER_FINISHED, "t1", "tea", 60, 0, False); await sync(cli)
+        check(await until(lambda: "alarm: tea rings" in log()), "voice stop off: a local timer rings")
+        await asyncio.sleep(0.5)
+        n = len(ctl); va.started.clear(); va.stopped.clear()
+        proc.send_signal(signal.SIGUSR1); await asyncio.wait_for(va.started.wait(), 5)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_RUN_START, None)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_START, None)
+        cli.send_voice_assistant_event(Ev.VOICE_ASSISTANT_STT_END, {"text": "Stop."})
+        await until(lambda: "alarm: off (said stop)" in log() and va.stopped, 5)
+        await asyncio.sleep(0.3)
+        check("alarm: off (said stop)" in log() and bool(va.stopped) and "ControllerPauseEvent" not in ctl[n:],
+              f"voice stop off: the transcript Stop. still ends a local timer, no pause to Music Assistant: {ctl[n:]}, stops {va.stopped}")
+    finally:
+        if feeder: feeder.cancel()
+        proc.terminate()
+        if cli: await cli.disconnect()
+        if server: await server.close()
+
+
 async def main():
     if "-v" in sys.argv: logging.basicConfig(level=logging.DEBUG)
     want = os.environ.get("CODEC", "flac")         # CODEC=flac|opus|pcm: what the player lists first
@@ -474,7 +605,8 @@ async def main():
             lines.append("     the player's log, last lines:\n" + "\n".join("       " + l for l in tail))
         return lines
     for lines in await asyncio.gather(part(paired), part(server_restart), part(unpaired_off), part(unpaired_switch), part(stop_music),
-                                         part(lambda env, state: stop_music(env, state, quiet=True))):
+                                         part(lambda env, state: stop_music(env, state, quiet=True)),
+                                         part(stop_music_voice_stop_off)):
         print("\n".join(lines))
     print("FAILED" if check.failed else "all good")
     sys.exit(1 if check.failed else 0)
