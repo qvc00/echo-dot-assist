@@ -15,6 +15,7 @@ on top, until upstream has them. An Echo that runs one of this fork's builds tak
 | ESPHome: `cancel()` lets go of a run's reply only, never an announcement (the timeout below is a new caller) | `46db8ff0` | `zakleszczenie-timeout` | `main` `93ea5577` (cherry-pick) |
 | Timeout (30 s in LISTENING or THINKING): Home Assistant is told to stop, as by the button | `297ffa1c` | `zakleszczenie-timeout` | – |
 | ESPHome: a run still open in Home Assistant is dropped at the next start (a reply cut while its LLM talks) | `a2a255b5` | `zakleszczenie-timeout` | – |
+| Sendspin: voice stop setting (`sendspin_voice_stop`, on by default; off leaves `<wake word>, stop` to Home Assistant) | `4a58452f` | `sendspin-voice-stop` | – |
 
 Each fix is a cherry-pick (`-x`) of its topic branch without the topic branch's `CHANGELOG.md`, `PLAN.md` and
 `docs/` changes, so merging a new upstream release rarely conflicts. `git diff <upstream tag> release` shows the
