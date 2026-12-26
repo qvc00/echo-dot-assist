@@ -2,6 +2,15 @@
 
 What changed for people using the Echo, newest first. Details and measurements are in [PLAN.md](PLAN.md).
 
+## 2026-12-26 — Arbitration by how loud the wake word was
+
+- **Arbitration score**, under "Wake word arbitration" on the Echos page: what the Echos compare when several hear
+  you. *How clearly the word stood out of the room* (the default, as before) lets an Echo in a noisy room (humming
+  appliances, a fan) lose to one farther away in a quiet room, though you stand next to it. *How loud the word was*
+  picks the nearest Echo whatever its room's noise; *How loud, less the room's noise* also counts a TV or a talk about
+  as loud as you against that Echo. Use the same on every Echo (an export carries it): while one scores another way,
+  all of them go by how clearly it stood out, and the log names that Echo. Not in Kiosk Satellite mode.
+
 ## 2026-12-08 — Three small fixes found by the tests
 
 - **Deleting microWakeWord models one after the other no longer switches the wake word engine back to Amazon's**

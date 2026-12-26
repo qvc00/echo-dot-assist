@@ -286,7 +286,8 @@ satellite for a few seconds. `-w remote` in [`ARGS`](#hassmicconf) does the same
 
 ## Several Echos
 
-The Echos compare by how clearly the word stood out of the room's noise. An Echo in a conversation, or ringing, keeps
+The Echos compare by how clearly the word stood out of the room's noise, or by how loud it was (*Arbitration score*,
+below). An Echo in a conversation, or ringing, keeps
 the next wake word. With only one Echo there is no delay. By default the wake sound and listening ring wait for the
 decision. The Echo that answers sends Home Assistant everything from the end of the wake word, so speak on without a
 pause. How clearly the word stood out comes from Amazon's audio front end, which takes 0.15 s to answer on the Dots
@@ -301,6 +302,18 @@ measure.
   dark again. Only the Echo that answers plays the wake sound and sends the request.
 - Other satellites (ESP32 and so on) are not part of it. Home Assistant lets the first to report answer, and an Echo
   that comes second just goes quiet instead of flashing an error.
+
+**What they compare** ("Arbitration score" under "Wake word arbitration" on the Echos page; not in Kiosk Satellite
+mode). *How clearly the word stood out of the room*, the default, favours a quiet room: an Echo by humming appliances
+or a fan loses to one farther away in a quiet room, though you stand next to it. *How loud the word was* compares the
+wake word's level as the wake word engine hears it (Amazon's audio path for it ends in a fixed gain), so the nearest
+Echo wins whatever its room's noise; models hear a little differently, which "Arbitration offset" evens out. *How
+loud, less the room's noise* takes the room's sound off as power: a TV or a talk about as loud as you counts against
+that Echo, a steady hum hardly. Use the same on every Echo (an export carries it): while one of them scores another
+way, all of them go by how clearly it stood out, and each log names that Echo (`wake: echo-dot scores by the
+front end, so this Echo does too`). The log shows each wake word's score (`wake: score -5480 by loudness (1250 from
+the front end)`): by loudness it is below zero, the higher the louder. After a switch an Echo waits for every other
+one again for a few wake words, until it knows their new scores (below).
 
 **How long they wait.** An Echo decides as soon as every other Echo's claim is in. Only when one did not hear you does
 it wait out its window, which it learns from your network: how late the other Echos' claims reach it. The window is

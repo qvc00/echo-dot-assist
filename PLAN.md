@@ -1494,6 +1494,20 @@ Run in this order. Each step says what it proves.
       (fake kiosk socket): wire format, loudest wins, kiosk louder silences both, other phrase and malformed claims
       ignored, no priority, offset flips the winner, back to own mode. Not done: a device test next to a real kiosk (calibrate the +30 dB lift,
       claim delay over Wi-Fi), the firewall rule on the Echo
+- [~] Arbitration score by loudness (2026-12-26): setting `arbitration_score` (`front_end` default / `loudness` /
+      `voice`), page-only, exported like the mode. The front end's way (voice over ambient energy, else the mic stream's
+      signal to noise) favours the quiet room: an Echo 2 among humming appliances, about 6 dB more noise than an Echo
+      Dot 2 in the room next to it (part of it the model's own noise), lost rounds with the talker beside it, though it
+      heard them louder; an offset only moved the misses from one side to the other. `loudness`: the wake word's level
+      on the mic stream (dBFS x 100, `wake_score`), which compares between Echos because the ASR path ends in a fixed
+      +5.2 dB (`micgain.h`; the comment over `wake_score` spoke of gain control); `voice`: that less the noise's power,
+      floored 20 dB under the level. The front end is still read (beam, utterance state) and waited for as before, its
+      number only goes to the log. Beacon flags 8 + 16 tell each Echo's way (older builds pass over them and tell none);
+      while a member that takes part in rounds tells another, every Echo scores the front end's way and logs which one
+      (`arb_score_now`): the scales do not compare. Rivals learnt on the old scale (65 dB away) weigh nothing, so after
+      a switch an Echo waits for every member for a few wake words. `tests/fake_ha_arbitration_score.py`
+      (`HASSMIC_TEST_LEVEL`): the three ways, a mixed network, the offset, kept over a restart. Not done: misses per day
+      on Echos before and after, over days
 - [x] Clock from Home Assistant, times in the log (2026-10-06). Found: nothing sets the clock behind the egress lock,
       the Dot 2 was 83082 s behind. hassmic asks Home Assistant (ESPHome GetTimeRequest 36, aioesphomeapi answers it
       itself) on each keyed link once it subscribes and every 6 h on its pings; `clock.c` hands "<epoch> <boot clock as

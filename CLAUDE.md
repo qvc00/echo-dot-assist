@@ -566,7 +566,10 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   `tests/unit/mww_ref.py` (in `make unit`) checks features and every inference against pymicro-features and TFLite
   BUILTIN_REF on all of pymicro-wakeword's models.
 - **Wake word arbitration (`arb.c`, `arb.h`)**: when several Echos hear the wake word, only the best one answers
-  (stock's ESP, done on the LAN; the score is the front end's own wake word energy ratio, as stock reads it, in a
+  (stock's ESP, done on the LAN; the score is the front end's own wake word energy ratio, as stock reads it, by default:
+  `arbitration_score` `loudness` / `voice` (`arb_score_set`) claim the mic stream's level from `wake_score` and log the front
+  end's reading only; beacon flags 8 + 16 tell each Echo's way, and while a member that takes part tells another,
+  `arb_score_now` gives the front end's to all, as the scales do not compare; the reading runs in a
   thread of its own (`afe_thread`; the capture never waits on it, issue #77: `score_wait` claims once it is in or after
   `AFE_WAIT_MS`, `afe_late` ends a reading left behind), waited for only when a round runs (`arb_rounds`): without one (alone, arbitration off, Kiosk mode) `afe_beam` reads it all the same, not waited for, since only that reading makes libasp report the talker's beam for the ring (issue #22; not where `ring_follows_beam()` is 0: the Shows' band); PC: `HASSMIC_FAKE_AFE`). UDP broadcast on 28930 (beacons at random 20-40 s, a member counts for 5 min: broadcasts get lost; for 40 s after a start or join the beacons carry F_HELLO and every member answers at once; a newcomer asks every 1.2 s for its first 5 s), shared network key; a member hands it to a newcomer (sealed to its X25519 key) only
   when Home Assistant vouches for both: each Echo that may be waited for reports the tag `hassmic_<pub hex>` as scanned
@@ -592,7 +595,7 @@ No model `#ifdef`s in shared code: new differences become a board field, a `devi
   `arbitration_mode` (`arb_mode`, in `state/config`): `hassmic` (default, the above) or `kiosk`: Kiosk Satellite's
   protocol reimplemented from `docs/kiosk-arbitration.md` (JSON claims on UDP 2330, three copies, loudness only from
   `main.c` `kiosk_score` + `arbitration_offset` dB, `arbitration_window` ±ms, no key, no priority, always waits); the beacon flags it (1 quiet +
-  2 kiosk). The socket belongs to arb's loop thread. `HASSMIC_ARB_SCALE` (tests, `PACE()`): the network's own timers
+  2 kiosk; 8 + 16 the score's way). The socket belongs to arb's loop thread. `HASSMIC_ARB_SCALE` (tests, `PACE()`): the network's own timers
   (beacons, discovery, tags, handoff, pairing) at that fraction; rounds and the window keep theirs. Page: two cards with pros and cons (`HELP.arbitration_mode.modes`).
 - **Music**: `sendspin.c` (Music Assistant Sendspin player over `ws.c`/`noise.c`/`net.c`/`hash.c`, decodes via
   `dr_flac`/`minimp3`/libopus; in sync by a rate of its own, `resample.c`: a PI servo on the error steering a cubic
