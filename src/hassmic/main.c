@@ -2086,10 +2086,18 @@ static double ring_power(uint64_t a, uint64_t b)    /* mean square over samples 
     return n ? sum / n : 0;
 }
 
-/* Signal to noise of the wake word in dB x 100: the keyword against the half second before it (ending 100 ms ahead, so
- * that an early "begin" does not count the word as noise).  On the processed stream after beamforming, AEC and gain
- * control, the absolute level says less than how far the voice stands out of the room: the Echo the talker is close to
- * and facing hears it clearest.  HASSMIC_TEST_SCORE stands in for it on the PC, where SIGUSR1 plays the detection. */
+/* The wake word's score on the mic stream in dB x 100 (wake_score), in arb_score_now's way: the keyword against the half
+ * second before it (ending 100 ms ahead, so that an early "begin" does not count the word as noise).  The stream is what
+ * the wake word engine hears, after beamforming and AEC, and Amazon's path for it ends in a fixed gain (+5.2 dB, no AGC:
+ * micgain.h), so its level compares between Echos; what models hear differently, arbitration_offset evens out.
+ * ARB_SCORE_FRONT_END: how far the voice stood out of the room (signal to noise; the front end's own measure below goes
+ * first when it comes in time).  That favours the quiet room: an Echo 2 among humming appliances, 6 dB more noise than
+ * an Echo Dot 2 in the room next to it, lost rounds to the Dot with the talker beside it, though it heard them louder.
+ * ARB_SCORE_LOUDNESS: how loud the word was (dB below full scale).  ARB_SCORE_VOICE: that less the noise's power, so a
+ * room about as loud as the voice (a TV, a talk) costs it much and a steady hum well under it next to nothing; 20 dB
+ * below the level at most, where the noise drowns the word.  HASSMIC_TEST_SCORE stands in for the front end's way on
+ * the PC, where SIGUSR1 plays the detection, HASSMIC_TEST_LEVEL ("<level>:<noise>", dBFS) for the levels the others
+ * take. */
 /* Amazon's own measure of the wake word, which its cloud used to pick the Echo that answers ("ESP"): the energy of the
  * keyword and of the room before it as the front end measures them ("1-mic ESP" in its log).  As stock does it: hand the front end the keyword's place on its clock
  * (wake_afe_times), then read LASP_CMD_REQUEST_ARBITRATION_JSON: {"voiceEnergy":..,"ambientEnergy":..,..}.  Both
@@ -2109,14 +2117,17 @@ static int afe_score(long ts, long te, int *score)  /* afe_thread */
     return 1;
 }
 
-static int wake_score(uint64_t begin, uint64_t end, int simulated)
+static int wake_score(uint64_t begin, uint64_t end, int simulated, int how)
 {
-    const char *t = getenv("HASSMIC_TEST_SCORE");
-    if (simulated && t) return atoi(t);
+    const char *t = getenv("HASSMIC_TEST_SCORE"), *lv = simulated ? getenv("HASSMIC_TEST_LEVEL") : NULL;
+    if (simulated && t && (how == ARB_SCORE_FRONT_END || !lv)) return atoi(t);
     uint64_t gap = CAP_RATE / 10, len = CAP_RATE / 2;
     uint64_t ne = begin > gap ? begin - gap : 0, nb = ne > len ? ne - len : 0;
     double w = ring_power(begin, end), n = ring_power(nb, ne), fs = 32768.0 * 32768.0;
+    if (lv) { char *e; w = fs * pow(10, strtod(lv, &e) / 10); n = *e == ':' ? fs * pow(10, strtod(e + 1, NULL) / 10) : 0; }
     fprintf(stderr, "wake: level %.1f dBFS over noise %.1f dBFS\n", 10 * log10((w + 1) / fs), 10 * log10((n + 1) / fs));
+    if (how == ARB_SCORE_LOUDNESS) return (int)lround(1000 * log10((w + 1) / fs));
+    if (how == ARB_SCORE_VOICE) { double v = w - n < w / 100 ? w / 100 : w - n; return (int)lround(1000 * log10((v + 1) / fs)); }
     return (int)lround(1000 * log10((w + 1) / (n + 1)));
 }
 
@@ -2133,7 +2144,7 @@ static atomic_int afe_busy;                         /* a reading runs (afe_threa
 static atomic_int afe_got;                          /* its score; INT_MIN: none */
 static long afe_ts, afe_te;                         /* the keyword's place on the front end's clock, set before it starts */
 static long long score_due;                         /* capture thread: the claim waits for the reading until then */
-static struct { uint64_t end; int own, prio; char kw[64]; } pend;   /* capture thread: the wake word that waits */
+static struct { uint64_t end; int own, prio, how; char kw[64]; } pend;   /* capture thread: the wake word that waits; how: ARB_SCORE_* */
 static int afe_late;                                /* capture thread: a reading was left behind */
 
 static void *afe_thread(void *arg)
@@ -2705,11 +2716,14 @@ static void wake_heard(uint64_t begin, uint64_t end, int simulated)     /* captu
         claim(kw, score, prio, end);
         return;
     }
-    int own = wake_score(begin, end, simulated);
+    /* one way in a round: the front end's while a member scores another way (an older build, or one not switched yet) */
+    char who[64]; int how = arb_score_now(who, sizeof who);
+    if (who[0]) fprintf(stderr, "wake: %s scores by the front end, so this Echo does too\n", who);
+    int own = wake_score(begin, end, simulated, how);
     /* the front end's score only for a round: arbitration off, or nobody to ask, and the claim is only a log line */
     if (!arb_rounds()) { afe_beam(simulated); claim(kw, own, prio, end); return; }
     if (!afe_start(simulated)) { claim(kw, own, prio, end); return; }
-    pend.end = end; pend.own = own; pend.prio = prio; snprintf(pend.kw, sizeof pend.kw, "%s", kw);
+    pend.end = end; pend.own = own; pend.prio = prio; pend.how = how; snprintf(pend.kw, sizeof pend.kw, "%s", kw);
     score_due = mono_ms() + AFE_WAIT_MS;
     duck_round(score_due);                          /* until the claim says how long the round runs */
 }
@@ -2719,7 +2733,14 @@ static void score_wait(void)                        /* capture thread, while sco
     int busy = atomic_load(&afe_busy), afe = busy ? INT_MIN : atomic_load(&afe_got), score = pend.own;
     if (busy && mono_ms() < score_due) return;
     score_due = 0;
-    if (afe != INT_MIN) { fprintf(stderr, "wake: score %d from the front end (%d from the mic stream)\n", afe, pend.own); score = afe; }
+    /* by the level: the mic stream's, whatever the front end did (read all the same, for the talker's beam and its
+     * utterance state), so each round and each Echo keeps one scale */
+    if (pend.how != ARB_SCORE_FRONT_END) {
+        const char *by = pend.how == ARB_SCORE_VOICE ? "voice" : "loudness";
+        if (afe != INT_MIN) fprintf(stderr, "wake: score %d by %s (%d from the front end)\n", pend.own, by, afe);
+        else fprintf(stderr, "wake: score %d by %s (none from the front end)\n", pend.own, by);
+        if (busy) afe_late = 1;
+    } else if (afe != INT_MIN) { fprintf(stderr, "wake: score %d from the front end (%d from the mic stream)\n", afe, pend.own); score = afe; }
     else if (busy) { fprintf(stderr, "wake: no score from the front end within %d ms, the mic stream's goes\n", AFE_WAIT_MS); afe_late = 1; }
     claim(pend.kw, score, pend.prio, pend.end);
 }

@@ -223,6 +223,12 @@ enum { T_BEACON = 1, T_CLAIM = 4, T_PAIR = 5, T_GIVE = 6, T_MSG = 7 };   /* olde
  * yet; every member answers at once.  Without it a restarted Echo, which the others still count for minutes
  * (PEER_TTL_MS), would see none of them until their next beacon, up to BEACON_MAX_MS later.  Older builds ignore it */
 enum { F_QUIET = 1, F_KIOSK = 2, F_HELLO = 4 };
+/* and in bits 8 and 16 the way our claims score the wake word (arb_score_set: ARB_SCORE_*).  0 = the front end's, as
+ * every older build, which passes over the bits: the byte, and so the beacon, stays as it was while it is the front end */
+enum { F_SCORE_SHIFT = 3, F_SCORE_MASK = 0x18 };
+static const char *const score_names[3] = { "front_end", "loudness", "voice" };        /* ARB_SCORE_*, as settings.c */
+static const char *const score_words[3] = { "the front end", "loudness", "voice" };    /* for the log */
+#define SCORE_NAME(s) ((s) >= 0 && (s) < 3 ? score_names[s] : "unknown")
 
 #define KIOSK_PORT    2330      /* Kiosk Satellite's, fixed (HASSMIC_KIOSK_PORT: tests) */
 #define KIOSK_KEEP_MS 2000      /* their claims kept this long: copies within it are the same claim */
@@ -244,7 +250,7 @@ static long long started, beacon_at, answer_at, beacon_gap, hello_until;
 static int reported_peers = -1;
 static atomic_int notify;
 
-static struct peer { uint8_t id[8]; uint64_t ctr; long long seen; char node[NLEN]; uint32_t ip; int quiet, kiosk; } peers[NPEER];   /* node, ip, quiet (no rounds), kiosk: from its beacons */
+static struct peer { uint8_t id[8]; uint64_t ctr; long long seen; char node[NLEN]; uint32_t ip; int quiet, kiosk, scoring; } peers[NPEER];   /* node, ip, quiet (no rounds), kiosk, scoring (ARB_SCORE_*): from its beacons */
 static struct claim { uint8_t id[8], kw[8]; int score, prio, won; long long at; } claims[NCLAIM];
 static unsigned claim_next;
 static struct cand {                                    /* Echos outside our network */
@@ -292,6 +298,7 @@ static long long saved_at;
 
 /* Kiosk Satellite mode.  kround.e and kclaims[].e: dB x 10, as on the wire */
 static int mode = ARB_HASSMIC, kwindow = 400, koffset;     /* koffset: dB */
+static int scoring = ARB_SCORE_FRONT_END;                /* arb_score_set */
 static int ksock = -1;                                  /* the loop's: opened and closed there only */
 static long long kfailed;
 static char kid[17];
@@ -663,7 +670,7 @@ static void beacon(int answer)                          /* answer: to another's 
     if (in_net) {
         /* kiosk: takes part, the other way (an Echo with arbitration off is just quiet, whatever its mode) */
         uint8_t f = (uint8_t)((!arbitrate || mode == ARB_KIOSK ? F_QUIET : 0) | (arbitrate && mode == ARB_KIOSK ? F_KIOSK : 0)
-                              | (!answer && now_ms() < hello_until ? F_HELLO : 0));
+                              | (!answer && now_ms() < hello_until ? F_HELLO : 0) | (uint8_t)(scoring << F_SCORE_SHIFT));
         put64(&b, next_ctr()); if (f) put(&b, &f, 1);
         tag(&b);
     }
@@ -787,7 +794,8 @@ static void on_packet(const uint8_t *p, size_t n, long long now, uint32_t ip)
              * answer, or it would not count us until our next beacon.  Not rate limited: only a holder of K gets here, once
              * per fresh counter */
             int f = fresh(pub, c, now);
-            if (f) { struct peer *pp = peer(pub); snprintf(pp->node, NLEN, "%s", nd); pp->ip = ip; pp->quiet = flags & F_QUIET; pp->kiosk = !!(flags & F_KIOSK); }
+            if (f) { struct peer *pp = peer(pub); snprintf(pp->node, NLEN, "%s", nd); pp->ip = ip; pp->quiet = flags & F_QUIET; pp->kiosk = !!(flags & F_KIOSK);
+                     pp->scoring = (flags & F_SCORE_MASK) >> F_SCORE_SHIFT; }
             if (f && (!known || (flags & F_HELLO))) beacon(1);
             return;
         }
@@ -1368,6 +1376,41 @@ int arb_offset(int set)
     return r;
 }
 
+/* lk held */
+static int score_now(long long now, char *who, size_t n)
+{
+    int r = scoring;
+    if (who && n) who[0] = 0;
+    for (int i = 0; r != ARB_SCORE_FRONT_END && i < NPEER; i++)
+        if (ago(peers[i].seen, now, PEER_TTL_MS) && !peers[i].quiet && peers[i].scoring != r) {
+            if (who && n) snprintf(who, n, "%s", peers[i].node[0] ? peers[i].node : "another Echo");
+            r = ARB_SCORE_FRONT_END;
+        }
+    return r;
+}
+
+int arb_score_now(char *who, size_t n)
+{
+    long long now = now_ms();
+    pthread_mutex_lock(&lk);
+    int r = score_now(now, who, n);
+    pthread_mutex_unlock(&lk);
+    return r;
+}
+
+int arb_score_set(int set)
+{
+    pthread_mutex_lock(&lk);
+    if (set >= ARB_SCORE_FRONT_END && set <= ARB_SCORE_VOICE && set != scoring) {
+        scoring = set;
+        if (running) fprintf(stderr, "arbitration: scores by %s\n", score_words[scoring]);
+        beacon_at = 0; atomic_store(&notify, 1);        /* the members learn it now, not in 30 s */
+    }
+    int r = scoring;
+    pthread_mutex_unlock(&lk);
+    return r;
+}
+
 int arb_window(int set)
 {
     pthread_mutex_lock(&lk);
@@ -1405,6 +1448,8 @@ size_t arb_status_json(char *o, size_t cap)
     pthread_mutex_lock(&lk);
     J("{\"running\":%s,\"arbitrates\":%s,\"node\":\"%s\",\"mode\":\"%s\",\"kiosk_port\":%s,", running ? "true" : "false",
       arbitrate ? "true" : "false", node, mode == ARB_KIOSK ? "kiosk" : "hassmic", ksock >= 0 ? "true" : "false");
+    /* the score: set here, and the way claims go now (the front end's while a member scores another way) */
+    J("\"score\":{\"set\":\"%s\",\"now\":\"%s\"},", SCORE_NAME(scoring), SCORE_NAME(score_now(now, NULL, 0)));
     if (kheard) J("\"kiosk_heard_s\":%lld,", (now - kheard) / 1000); else J("\"kiosk_heard_s\":null,");
     if (in_net) J("\"network\":\"%016llx\",", (unsigned long long)net_id); else J("\"network\":null,");
     J("\"tag\":\"tag.%s\",\"pairing\":%s,", self_tag, pair_until && now < pair_until ? "true" : "false");
@@ -1419,9 +1464,9 @@ size_t arb_status_json(char *o, size_t cap)
         int v[NDELAY], nv = samples_of(&peers[i], v); const struct rival *rv = rival(peers[i].id, 0);
         /* quiet with the kiosk flag: it takes part, the kiosk way.  late_ms: 95 % of its claims came within it; rounds:
          * of ours kept for it (OBS_KEEP at most), close: in how many it beat ours or came within RIVAL_DB */
-        J("%s{\"node\":\"%s\",\"ip\":\"%s\",\"seen_s\":%lld,\"arbitrates\":%s,\"mode\":\"%s\",\"rounds\":%u,\"close\":%d,\"late_ms\":",
+        J("%s{\"node\":\"%s\",\"ip\":\"%s\",\"seen_s\":%lld,\"arbitrates\":%s,\"mode\":\"%s\",\"score\":\"%s\",\"rounds\":%u,\"close\":%d,\"late_ms\":",
           k++ ? "," : "", t, peers[i].ip ? ip : "", (now - peers[i].seen) / 1000, peers[i].quiet && !peers[i].kiosk ? "false" : "true",
-          peers[i].kiosk ? "kiosk" : "hassmic", rv ? rv->n : 0, close_calls(rv));
+          peers[i].kiosk ? "kiosk" : "hassmic", SCORE_NAME(peers[i].scoring), rv ? rv->n : 0, close_calls(rv));
         if (nv >= AUTO_PEER_MIN) J("%d}", p95(v, nv)); else J("null}");
     }
     J("],\"others\":["); k = 0;
