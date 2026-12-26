@@ -42,6 +42,7 @@
 const char *const denoise_names[4] = { "Off", "Low", "Medium", "High" };
 static const char *const denoise_values[4] = { "off", "low", "medium", "high" };
 static const char *const arb_modes[2] = { "hassmic", "kiosk" };            /* ARB_HASSMIC, ARB_KIOSK */
+static const char *const arb_scores[3] = { "front_end", "loudness", "voice" };    /* arb.h ARB_SCORE_* */
 static const char *const dropin_answers[2] = { "auto", "ask" };          /* dropin_ask() 0, 1 */
 /* off, on, or after a pause only (main.c WAKE_SOUND_*, wakeauto.h).  A switch before 2026-12-07: "on" and "off" are
  * what every export and state/config of then say, still read as such */
@@ -128,7 +129,7 @@ static int colour_actual(void)
 
 /* ---------------------------------------------------------------- the table */
 
-enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, WAKE_SENS, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, ANSWER_VOICE, MULTI_PRESS, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
+enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, WAKE_SENS, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, ANSWER_VOICE, MULTI_PRESS, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, ARB_SCORE, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
           WIFI_SENS, ULTRASOUND_MOTION, ULTRASOUND_RANGE, ULTRASOUND_SENS, WIFI_SIGNAL, AMBIENT_TEMP, AUDIO_JACK, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, SS_VOICE_STOP, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
@@ -223,6 +224,9 @@ static const struct setting table[NSET] = {
     [ARB_WINDOW]  = { "arbitration_window", "Arbitration window", "Features", "ms", S_INT, 100, 1000, 1, 0 },
     /* in both modes.  Not exported: it is for where this Echo stands, and the same offset copied to the other Echo cancels it */
     [ARB_OFFSET]  = { "arbitration_offset", "Arbitration offset", "Features", "dB", S_INT, -20, 20, 0, 0 },
+    /* exported like the mode: the Echos of one network score alike, and one that does not sends them all back to the
+     * front end's way (arb_score_now) */
+    [ARB_SCORE]   = { "arbitration_score", "Arbitration score", "Features", NULL, S_CHOICE, 0, 0, 1, 0 },
     [SOUND]       = { "sound_detection", "Sound detection", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
     [WHISPER]     = { "whisper_detection", "Whisper detection", "Features", NULL, S_BOOL, 0, 1, 1, 1 },
     /* proto_esphome.c's "Wake word" event entity (core_wake_events, issue #48) */
@@ -359,7 +363,7 @@ static int present(enum id i)
     case AMBIENT_TEMP: return ambtemp_present();
     case AUDIO_JACK: return jack_present();
     case RING_LIVE: return ringlive_available();
-    case ARB: case ARB_RING: case ARB_MODE: case ARB_AUTO: case ARB_WINDOW: case ARB_OFFSET: case DUCK_OTHERS: case TIMER_STOP_OTHERS: return arb_running();
+    case ARB: case ARB_RING: case ARB_MODE: case ARB_AUTO: case ARB_WINDOW: case ARB_OFFSET: case ARB_SCORE: case DUCK_OTHERS: case TIMER_STOP_OTHERS: return arb_running();
     case DROPIN: case DROPIN_ANSWER: return dropin_running();
     case BT_CALLS: return ble_present() && hfp_present();
     case SS_UNPAIRED: case SS_VOICE_STOP: return core_sendspin_port != 0;
@@ -425,6 +429,7 @@ int settings_choices(const struct setting *s, const char *const **names)
         *names = bt_lang_codes; return bt_lang_count;
     case UPDATES: *names = update_channels; return 3;
     case ARB_MODE: *names = arb_modes; return 2;
+    case ARB_SCORE: *names = arb_scores; return 3;
     case RADIO: *names = radio_modes; return RADIO_MODES;
     case THREAD_ROLE: *names = radio_thread_roles; return THREAD_ROLES;
     case ZIGBEE_ROLE: *names = radio_zigbee_roles; return ZIGBEE_ROLES;
@@ -499,6 +504,7 @@ int settings_get(const struct setting *s)
     case ARB_AUTO: return arb_window_auto(-1);
     case ARB_WINDOW: return arb_window(-1);
     case ARB_OFFSET: return arb_offset(INT_MIN);
+    case ARB_SCORE: return arb_score_set(-1);
     case WIFI_ROAM: return wifi_roam;
     case KIOSK_NET: return kiosk_net;
     case KIOSK_MIC: return kiosk_mic;
@@ -604,6 +610,7 @@ static void put(enum id i, int v)
     case ARB_AUTO: arb_window_auto(v); break;
     case ARB_WINDOW: arb_window(v); break;
     case ARB_OFFSET: arb_offset(v); break;
+    case ARB_SCORE: arb_score_set(v); break;
     case WIFI_ROAM: wifi_roam = v; break;
     case KIOSK_NET: kiosk_net = v; break;
     case KIOSK_MIC: kiosk_mic = v; break;

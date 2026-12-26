@@ -37,8 +37,10 @@ async def until(cond, secs):
 
 
 class Echo:
-    def __init__(self, name, port, score, net=None):
-        """net: the network id it starts in (state/arbitration as a join left it), with a fresh key unless given one"""
+    def __init__(self, name, port, score, net=None, level=None):
+        """net: the network id it starts in (state/arbitration as a join left it), with a fresh key unless given one;
+        level: "<level>:<noise>" in dBFS, the wake word's on the mic stream where it scores by loudness or voice
+        (HASSMIC_TEST_LEVEL; score stays the front end's way's)"""
         self.name, self.port, self.state = name, port, tempfile.mkdtemp()
         self.web = port + 10                                # the settings page
         self.node = re.sub(r"[^a-z0-9]", "-", name.lower())
@@ -50,6 +52,7 @@ class Echo:
                         HASSMIC_CAP=f"{ROOT}/testdata/alexa_espeak.raw", HASSMIC_PLAY=os.path.join(self.state, "play.raw"),
                         HASSMIC_MDNS_FILE=os.path.join(self.state, "none"), HASSMIC_ARB_ADDR=BCAST, HASSMIC_KIOSK_PORT=str(KIOSK),
                         HASSMIC_TEST_SCORE=str(score), HASSMIC_MODELS=os.path.join(self.state, "models"), HASSMIC_ARB_SCALE=str(SCALE))
+        if level is not None: self.env["HASSMIC_TEST_LEVEL"] = level
         os.makedirs(os.path.join(self.state, "models", "echo-de"))
         open(os.path.join(self.state, "models", "echo-de", "pryon.manifest"), "w").close()
         if net is not None:

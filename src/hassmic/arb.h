@@ -39,8 +39,20 @@ int  arb_mode(int set);
  * arb_window_auto is off (on: learned from how late the members' claims come, arb.c).  -1 only reads */
 int  arb_window(int set);
 int  arb_window_auto(int set);
-/* ARB_KIOSK: dB added to our claims' loudness (-20..20), the owner's calibration against kiosks; INT_MIN only reads */
+/* dB added to our claims in both modes (-20..20): the owner's calibration of where this Echo stands and how its model
+ * hears against the other devices (kiosks too).  INT_MIN only reads */
 int  arb_offset(int set);
+/* What our claims' score says in ARB_HASSMIC (the "arbitration_score" setting, kept in state/config by settings.c), in
+ * dB x 100 each: ARB_SCORE_FRONT_END how far the wake word stood out of the room (the front end's energies, else the mic
+ * stream's signal to noise), ARB_SCORE_LOUDNESS how loud it was on the mic stream (dB below full scale), ARB_SCORE_VOICE
+ * that less the room's noise.  Our beacons tell it to the members.  -1 only reads.  Any lock but arb's */
+enum { ARB_SCORE_FRONT_END, ARB_SCORE_LOUDNESS, ARB_SCORE_VOICE };
+int  arb_score_set(int set);
+/* The way to score a wake word now: arb_score_set's while every member that takes part in rounds tells the same in its
+ * beacons, else ARB_SCORE_FRONT_END and who gets the first other one's node ("" when they agree; who may be NULL).  The
+ * scales do not compare: a level far below full scale against a ratio over the room, one Echo on another way would lose
+ * or win every round.  Older builds tell none, so count as the front end's.  Any lock but arb's */
+int  arb_score_now(char *who, size_t n);
 /* Home Assistant ran our "arbitration_key" action: a member hands us its network.  Any lock may be held. */
 void arb_key(const char *network, const char *key);
 /* Home Assistant's answer to hooks->request: the state of that entity.  Any lock may be held. */
@@ -65,7 +77,7 @@ int  arb_tell(const unsigned char to[8], const void *p, size_t n);
 int  arb_derive(const char *label, unsigned char out[32]);
 void arb_self(unsigned char id[8]);                            /* the pairing gesture: 2 min in which an Echo nearby may join; -1 not running */
 
-/* The wake word was heard with this score (signal to noise, dB x 100); prio 2 = this Echo is in a conversation or
+/* The wake word was heard with this score (dB x 100, in arb_score_now's way); prio 2 = this Echo is in a conversation or
  * ringing and owns the next wake word.  Only Echos that heard the same keyword compete ("Echo" in German and in
  * English is the same one).  Returns the monotonic ms at which to call arb_decide(), or 0: nobody else to ask, answer now.
  * ARB_KIOSK: score is Kiosk Satellite's (main.c kiosk_score), prio is ignored, and there is always a round.
