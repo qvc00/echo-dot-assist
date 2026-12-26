@@ -16,6 +16,7 @@ on top, until upstream has them. An Echo that runs one of this fork's builds tak
 | Timeout (30 s in LISTENING or THINKING): Home Assistant is told to stop, as by the button | `297ffa1c` | `zakleszczenie-timeout` | – |
 | ESPHome: a run still open in Home Assistant is dropped at the next start (a reply cut while its LLM talks) | `a2a255b5` | `zakleszczenie-timeout` | – |
 | Sendspin: voice stop setting (`sendspin_voice_stop`, on by default; off leaves `<wake word>, stop` to Home Assistant) | `4a58452f` | `sendspin-voice-stop` | – |
+| Arbitration score setting (`arbitration_score`: the front end's, as before, by default / by loudness / by voice; the network falls back to the front end's while one Echo scores another way) | `da07a401` | `arbitration-score` | – |
 
 Each fix is a cherry-pick (`-x`) of its topic branch without the topic branch's `CHANGELOG.md`, `PLAN.md` and
 `docs/` changes, so merging a new upstream release rarely conflicts. `git diff <upstream tag> release` shows the
